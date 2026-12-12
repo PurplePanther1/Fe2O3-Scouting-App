@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#1a1a2e" />
   <meta name="description" content="Fe2O3 FTC Scouting App" />
   <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icons/favicon.ico" sizes="16x16 32x32 48x48 256x256" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -1038,9 +1039,57 @@
           <div id="admin-history-list" class="official-admin-history hidden"></div>
         </div>
         <div id="builder-field-list" class="builder-field-list"></div>
-        <button id="btn-builder-add-field" class="btn btn-outline" style="margin-top:12px; width:100%">+ Add Field</button>
+        <div class="builder-add-row">
+          <button id="btn-builder-add-field" class="btn btn-outline">+ Add Field</button>
+          <button id="btn-builder-add-group" class="btn btn-outline" title="A multi-part question: a title with 2 or more sub-fields under it">+ Add Group</button>
+        </div>
         <p id="builder-error" class="error-message"></p>
         <p id="builder-success" class="success-message"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====== Group Editor Sub-Modal (inside builder; js/form-builder.js) ======
+       A group = a title with 2+ sub-fields (a multi-part question). It sits BEFORE the field editor in the page so
+       the field editor (used for each sub-field) layers above it. Nothing is saved until Save Group. -->
+  <div id="group-editor-modal" class="modal-overlay hidden">
+    <div id="group-editor-overlay" class="modal-overlay-bg"></div>
+    <div class="modal-card modal-card--lg">
+      <div class="modal-header">
+        <h3 id="group-editor-heading">Edit Group</h3>
+        <button id="btn-grp-cancel" class="btn-modal-close">&times;</button>
+      </div>
+      <div style="padding:16px 24px 24px">
+        <p class="help-text" style="margin-bottom:12px">
+          A group is one multi-part question: the title shows as a heading with its sub-fields under it. Each sub-field is saved under its own ID, like any other field.
+        </p>
+        <div class="pit-field">
+          <label for="bld-group-title">Group title (the question)</label>
+          <input type="text" id="bld-group-title" placeholder="e.g. How many game elements do you score in auto?" />
+        </div>
+        <div class="pit-field">
+          <label for="bld-group-id">Group ID</label>
+          <input type="text" id="bld-group-id" placeholder="e.g. autoElements" />
+          <div id="bld-group-id-manual-row" style="display:flex; align-items:center; gap:6px; margin-top:6px">
+            <input type="checkbox" id="bld-group-id-manual" style="width:auto; margin:0" />
+            <label for="bld-group-id-manual" style="margin:0; font-weight:400; font-size:0.8rem">Edit ID manually</label>
+          </div>
+          <p id="bld-group-id-note" class="help-text hidden" style="font-size:0.75rem; margin-top:4px; margin-bottom:0"></p>
+          <p class="help-text" style="font-size:0.75rem; margin-top:4px; margin-bottom:0">
+            The group itself stores no value. Its ID only has to differ from every other field and sub-field ID.
+          </p>
+        </div>
+        <label class="group-editor-subs-label">Sub-fields (at least 2)</label>
+        <div id="group-editor-subfields" class="builder-field-list"></div>
+        <button type="button" id="btn-grp-add-sub" class="btn btn-outline" style="width:100%">+ Add Sub-field</button>
+        <p class="help-text" style="font-size:0.75rem; margin-top:6px; margin-bottom:0">
+          A sub-field you remove is kept as a deleted field once the group is saved: old entries that have a value in it still show it, marked as deleted.
+        </p>
+        <p id="group-editor-error" class="error-message"></p>
+        <div class="pit-modal-actions" style="margin-top:20px">
+          <button type="button" id="btn-grp-cancel-inline" class="btn btn-outline">Cancel</button>
+          <button type="button" id="btn-grp-save" class="btn btn-primary">Save Group</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1294,7 +1343,7 @@
       <div style="padding:16px 24px 24px">
         <!-- Shown instead of the form when captain + other members remain -->
         <div id="delete-account-blocked" class="hidden">
-          <p class="error-message" id="delete-account-blocked-message" style="margin-bottom:0">
+          <p class="error-message" data-persistent-message id="delete-account-blocked-message" style="margin-bottom:0">
             You're the captain of this team, and other members are still on it.
             Please transfer the captain role to another member (My Team tab)
             before deleting your account.
@@ -1317,7 +1366,7 @@
                permanently deletes those teams entirely, not just their
                membership on them. Not blocking (unlike delete-account-blocked
                above), just a heads-up. -->
-          <p class="error-message hidden" id="delete-account-sole-owner-warning" style="margin-bottom:16px"></p>
+          <p class="error-message hidden" data-persistent-message id="delete-account-sole-owner-warning" style="margin-bottom:16px"></p>
           <!-- One "Export Whole Team Data" button + status line per sole-owner
                team, built by openDeleteAccountModal() (delete-account.js) —
                lets the user export a team's full scouting history before its
@@ -1785,6 +1834,7 @@
   <!-- JSZip (bundles one .xlsx per event into a single ZIP — "Export Whole Team Data") -->
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="/js/firebase-config.js"></script>
+  <script src="/js/inline-messages.js"></script>
   <script src="/js/auth.js"></script>
   <script src="/js/activity-log.js"></script>
   <script src="/js/team.js"></script>

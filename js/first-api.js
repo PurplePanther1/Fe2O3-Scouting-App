@@ -146,15 +146,8 @@ const eventCache = {};
 // showError() directly since that's also used for blocking form-validation
 // errors elsewhere (Sign In, Create Team, ...) where persisting until the
 // next attempt is correct; this is scoped to event-error alone.
-let eventErrorTimer = null;
 function showEventError(message) {
   showError('event-error', message);
-  if (eventErrorTimer) clearTimeout(eventErrorTimer);
-  eventErrorTimer = setTimeout(() => {
-    const el = document.getElementById('event-error');
-    if (el) el.textContent = '';
-    eventErrorTimer = null;
-  }, 5000);
 }
 
 // ====== The exact moment a given calendar year's FTC season kicks off: the

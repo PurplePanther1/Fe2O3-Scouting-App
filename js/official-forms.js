@@ -301,6 +301,11 @@ function normalizedFieldForCompare(field) {
     if (key === 'sortOrder') return;
     const value = source[key];
     if (value === undefined || value === null || value === '') return;
+    // A group: its sub-fields compare as an ordered list of normalized definitions (order and ids count).
+    if (key === 'fields' && source.type === 'group' && Array.isArray(value)) {
+      out[key] = value.map(normalizedFieldForCompare);
+      return;
+    }
     // Assumed value 0 is the default (an absent key means 0).
     if (key === 'assumedValue' && Number(value) === 0) return;
     // Absent means the default, so a default value and an absent key are the same field.
@@ -333,27 +338,69 @@ function sortedKeysCopy(obj) {
 const FIELD_PROPERTY_LABELS = {
   label: 'Label', type: 'Type', required: 'Required', options: 'Options', showInPreview: 'Show in preview',
   multi: 'Multiple selections', min: 'Counter settings', max: 'Counter settings', step: 'Counter settings',
-  defaultValue: 'Counter settings', assumedValue: 'Counter settings', stopwatch: 'Stopwatch'
+  defaultValue: 'Counter settings', assumedValue: 'Counter settings', stopwatch: 'Stopwatch',
+  title: 'Title', fields: 'Sub-fields'
 };
+
+// What a field is called in a list: a group's title, any other field's label.
+function formFieldTitle(field) {
+  return isGroupField(field) ? (field.title || '') : (field.label || '');
+}
+
+// How two versions of one group's sub-fields differ, as one phrase: "Sub-fields: added X, removed Y,
+// changed Z (what), moved" (sub-fields are matched by id; "moved" = the sub-fields both have are in a
+// different order). '' when the sub-field lists are the same.
+function describeGroupSubFieldDifferences(a, b) {
+  const subsA = groupSubFields(a);
+  const subsB = groupSubFields(b);
+  const byIdA = new Map(subsA.map((s) => [s.id, s]));
+  const byIdB = new Map(subsB.map((s) => [s.id, s]));
+  const added = subsB.filter((s) => !byIdA.has(s.id)).map((s) => s.label);
+  const removed = subsA.filter((s) => !byIdB.has(s.id)).map((s) => s.label);
+  const changed = subsA.filter((s) => byIdB.has(s.id) && !sameFieldDefinition(s, byIdB.get(s.id))).map((s) => {
+    const what = describeFieldDifferences(s, byIdB.get(s.id));
+    return what.length > 0 ? `${s.label} (${what.join(', ')})` : s.label;
+  });
+  const orderA = subsA.filter((s) => byIdB.has(s.id)).map((s) => s.id);
+  const orderB = subsB.filter((s) => byIdA.has(s.id)).map((s) => s.id);
+  const moved = JSON.stringify(orderA) !== JSON.stringify(orderB);
+  const parts = [];
+  if (added.length > 0) parts.push(`added ${added.join(' + ')}`);
+  if (removed.length > 0) parts.push(`removed ${removed.join(' + ')}`);
+  if (changed.length > 0) parts.push(`changed ${changed.join(' + ')}`);
+  if (moved) parts.push('moved');
+  return parts.length > 0 ? `Sub-fields: ${parts.join(', ')}` : '';
+}
 
 // Human names of the properties that differ between two definitions of one field.
 function describeFieldDifferences(a, b) {
   const na = normalizedFieldForCompare(a);
   const nb = normalizedFieldForCompare(b);
+  const bothGroups = isGroupField(a) && isGroupField(b);
   const names = new Set();
   new Set([...Object.keys(na), ...Object.keys(nb)]).forEach((key) => {
     if (key === 'id') return;
+    // Two groups: the sub-fields are named below (added / removed / changed / moved), not as a lump.
+    if (bothGroups && key === 'fields') return;
     if (JSON.stringify(na[key]) !== JSON.stringify(nb[key])) names.add(FIELD_PROPERTY_LABELS[key] || key);
   });
+  if (bothGroups) {
+    const subs = describeGroupSubFieldDifferences(a, b);
+    if (subs) names.add(subs);
+  }
   return Array.from(names);
 }
 
 const FIELD_TYPE_LABELS = {
-  dropdown: 'Dropdown', text: 'Short text', number: 'Number', counter: 'Counter', textarea: 'Long text', buttonGroup: 'Button group'
+  dropdown: 'Dropdown', text: 'Short text', number: 'Number', counter: 'Counter', textarea: 'Long text', buttonGroup: 'Button group', group: 'Group'
 };
 
 // One readable line for a field definition ("Dropdown · Required · Options: A, B").
 function describeFieldDefinition(field) {
+  if (isGroupField(field)) {
+    const n = groupSubFields(field).length;
+    return `Group · ${n} sub-field${n === 1 ? '' : 's'}`;
+  }
   const parts = [FIELD_TYPE_LABELS[field.type] || field.type || 'Field'];
   if (field.required) parts.push('Required');
   if (field.type === 'buttonGroup' && field.multi) parts.push('Multiple selections');
@@ -367,12 +414,48 @@ function describeFieldDefinition(field) {
   return parts.join(' · ');
 }
 
+// A readable block for one field definition: its one-line description, and for a group the sub-fields
+// below it, indented ("<label>: <definition>" each). Used wherever a definition is listed (Merge screen).
+function buildFieldDefinitionEl(field, className) {
+  const el = document.createElement('div');
+  if (className) el.className = className;
+  el.appendChild(document.createTextNode(describeFieldDefinition(field)));
+  if (isGroupField(field)) {
+    const list = document.createElement('div');
+    list.className = 'group-sub-list';
+    groupSubFields(field).forEach((sub) => {
+      const line = document.createElement('div');
+      line.className = 'group-sub-line';
+      line.textContent = `${sub.label}: ${describeFieldDefinition(sub)}`;
+      list.appendChild(line);
+    });
+    el.appendChild(list);
+  }
+  return el;
+}
+
+// The first id used twice in a form, over the group ids AND every sub-field id (one id space), else null.
+function findDuplicateFormId(fields) {
+  const seen = new Set();
+  const ids = [];
+  (fields || []).forEach((f) => { ids.push(f.id); if (isGroupField(f)) groupSubFields(f).forEach((s) => ids.push(s.id)); });
+  for (const id of ids) {
+    if (seen.has(id)) return id;
+    seen.add(id);
+  }
+  return null;
+}
+
 // Retiring: an Accept removes fields; their definitions go to retiredFields so
 // old entries can still show them. A retired id that is on the new form again
 // is dropped from the list; a re-retired id takes the newer definition.
+// A group is never retired itself (it stores no value): its sub-fields are, one entry each
+// (retiredLeafDefinitions(): the sub-field plus its group's title), and only those whose id is
+// no longer anywhere on the new form (a sub-field that moved into or out of a group keeps its id
+// and so its values).
 function computeRetiredFields(previousFields, previousRetired, newFields) {
-  const newIds = new Set(newFields.map((f) => f.id));
-  const removed = previousFields.filter((f) => !newIds.has(f.id)).map((f) => ({ ...f }));
+  const newIds = new Set(formLeafFields(newFields).map((f) => f.id));
+  const removed = retiredLeafDefinitions(previousFields).filter((f) => !newIds.has(f.id));
   const removedIds = new Set(removed.map((f) => f.id));
   const kept = (previousRetired || []).filter((f) => f && !newIds.has(f.id) && !removedIds.has(f.id));
   return [...kept, ...removed];
@@ -402,13 +485,18 @@ function classifyMerge(teamFields, officialFields) {
   };
 }
 
+// Fields shown in the entry preview: a group counts by its sub-fields (each has its own setting).
+function previewLeafCount(fields) {
+  return formLeafFields(fields).filter((f) => f.showInPreview !== false).length;
+}
+
 function computeMergedFields(teamFields, officialFields, choices) {
   const plan = classifyMerge(teamFields, officialFields);
   const officialById = new Map(officialFields.map((f) => [f.id, f]));
   const merged = teamFields.map((f) => ((choices || {})[f.id] === 'official' && officialById.has(f.id) ? { ...officialById.get(f.id) } : { ...f }));
 
   const addedIds = new Set(plan.added.map((f) => f.id));
-  let previewCount = merged.filter((f) => f.showInPreview !== false).length;
+  let previewCount = previewLeafCount(merged);
   officialFields.forEach((officialField, index) => {
     if (!addedIds.has(officialField.id)) return;
     const added = { ...officialField };
@@ -420,9 +508,17 @@ function computeMergedFields(teamFields, officialFields, choices) {
   });
   // Cap the preview: only ever by switching OFF fields this merge added.
   const cap = typeof PREVIEW_FIELD_CAP === 'number' ? PREVIEW_FIELD_CAP : 6;
-  previewCount = merged.filter((f) => f.showInPreview !== false).length;
+  previewCount = previewLeafCount(merged);
   for (let i = merged.length - 1; i >= 0 && previewCount > cap; i--) {
-    if (addedIds.has(merged[i].id) && merged[i].showInPreview !== false) {
+    if (!addedIds.has(merged[i].id)) continue;
+    if (isGroupField(merged[i])) {
+      // An added group: its sub-fields are switched off from the last one back.
+      const subs = groupSubFields(merged[i]).map((s) => ({ ...s }));
+      for (let j = subs.length - 1; j >= 0 && previewCount > cap; j--) {
+        if (subs[j].showInPreview !== false) { subs[j].showInPreview = false; previewCount -= 1; }
+      }
+      merged[i] = { ...merged[i], fields: subs };
+    } else if (merged[i].showInPreview !== false) {
       merged[i] = { ...merged[i], showInPreview: false };
       previewCount -= 1;
     }
@@ -753,7 +849,9 @@ function buildFormDifferenceRow(field, status, text) {
   const note = document.createElement('span');
   note.className = 'admin-change-status';
   note.textContent = text;
-  item.querySelector('.builder-field-summary').appendChild(note);
+  // right under the title / meta, above a group's sub-fields
+  const summary = item.querySelector('.builder-field-summary');
+  summary.insertBefore(note, summary.querySelector('.group-sub-list'));
   return item;
 }
 
@@ -798,6 +896,27 @@ function closeFormDifferences() {
   if (modal) modal.classList.add('hidden');
 }
 
+// The indented list of a group's sub-fields (label + one-line definition each) shown under its title.
+function buildGroupSubList(group) {
+  const subs = document.createElement('div');
+  subs.className = 'group-sub-list';
+  groupSubFields(group).forEach((sub) => {
+    const line = document.createElement('div');
+    line.className = 'group-sub-line';
+    line.dataset.subFieldId = sub.id;
+    const subLabel = document.createElement('span');
+    subLabel.className = 'group-sub-label';
+    subLabel.textContent = sub.label;
+    const subMeta = document.createElement('span');
+    subMeta.className = 'group-sub-meta';
+    subMeta.textContent = describeFieldDefinition(sub);
+    line.appendChild(subLabel);
+    line.appendChild(subMeta);
+    subs.appendChild(line);
+  });
+  return subs;
+}
+
 function buildReadOnlyFieldRow(field) {
   const item = document.createElement('div');
   item.className = 'builder-field-item builder-field-item--readonly';
@@ -805,12 +924,17 @@ function buildReadOnlyFieldRow(field) {
   summary.className = 'builder-field-summary';
   const label = document.createElement('span');
   label.className = 'builder-field-label';
-  label.textContent = field.label;
+  label.textContent = formFieldTitle(field);
   const meta = document.createElement('span');
   meta.className = 'builder-field-meta';
   meta.textContent = describeFieldDefinition(field);
   summary.appendChild(label);
   summary.appendChild(meta);
+  // A group: its title is the row, its sub-fields are listed below it, indented.
+  if (isGroupField(field)) {
+    item.classList.add('builder-field-item--group');
+    summary.appendChild(buildGroupSubList(field));
+  }
   item.appendChild(summary);
   return item;
 }

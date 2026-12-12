@@ -245,7 +245,9 @@ module.exports = {
     assert.equal((await builderLabels(fresh))[0], 'Drive Type', 'no official form -> the built-in default');
     const noOfficial = await readFormConfig(fresh, freshId, '2020', 'pitScouting');
     assert.equal(noOfficial.baseVersion, undefined);
-    assert.match(await fresh.textContent('#builder-official-text'), /No official form has been published/);
+    // (the "Official form" box is not shown at all when there is no official form for this season + type)
+    assert.ok(await fresh.isHidden('#builder-official-bar'), 'no official form for 2020: the Official form box is hidden');
+    assert.ok(await fresh.isHidden('#btn-builder-official-view'), 'and so is its button');
     await closeBuilder(fresh);
   }
 };

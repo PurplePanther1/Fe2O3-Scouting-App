@@ -208,7 +208,8 @@ module.exports = {
       await page.click('#btn-open-admin-from-dashboard');
       await page.waitForSelector('#builder-modal:not(.hidden)');
       await page.selectOption('#builder-season-select', SEASON);
-      await page.waitForFunction(() => /Published now: version/.test(document.getElementById('admin-status').textContent) && !/Loading/.test(document.getElementById('admin-draft-state').textContent));
+      // (the panel text can still be the PREVIOUS opening's for a moment: also wait for this season's draft to exist)
+      await page.waitForFunction(() => /Published now: version/.test(document.getElementById('admin-status').textContent) && !/Loading/.test(document.getElementById('admin-draft-state').textContent) && adminDrafts.has(adminFormId(currentBuilderSeason, currentFormBuilderType)));
       await page.click('#btn-admin-history');
       await page.waitForSelector('#admin-history-list .official-admin-history-row');
       if (width === 375) await shot('admin-375');
@@ -290,7 +291,8 @@ module.exports = {
     await page.click('#btn-open-admin-from-dashboard');
     await page.waitForSelector('#builder-modal:not(.hidden)');
     await page.selectOption('#builder-season-select', SEASON);
-    await page.waitForFunction(() => /Published now: version/.test(document.getElementById('admin-status').textContent) && !/Loading/.test(document.getElementById('admin-draft-state').textContent));
+    // (the panel text can still be the PREVIOUS opening's for a moment: also wait for this season's draft to exist)
+    await page.waitForFunction(() => /Published now: version/.test(document.getElementById('admin-status').textContent) && !/Loading/.test(document.getElementById('admin-draft-state').textContent) && adminDrafts.has(adminFormId(currentBuilderSeason, currentFormBuilderType)));
     // The builder card scrolls as a whole on a short screen (as the team builder always has): the Publish button is
     // reachable by scrolling and the card header (with the X) stays.
     await page.locator('#btn-admin-publish').scrollIntoViewIfNeeded();

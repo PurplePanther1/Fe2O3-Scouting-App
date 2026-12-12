@@ -548,8 +548,8 @@ function showScreen(screenId) {
  * Show an error on a specific element.
  */
 function showError(elementId, message) {
-  const el = document.getElementById(elementId);
-  el.textContent = message;
+  // Auto-clears (inline-messages.js): every inline error line disappears by itself after a few seconds.
+  setInlineMessage(elementId, message);
 }
 
 function clearErrors() {
@@ -925,15 +925,8 @@ function stopVerifyEmailPolling() {
 // one element rather than changing showError() itself, which is also used
 // for blocking form-validation errors elsewhere (Sign In, Create Team, ...)
 // where persisting until the next attempt is correct. ======
-let verifyErrorTimer = null;
 function showVerifyError(message) {
   showError('verify-error', message);
-  if (verifyErrorTimer) clearTimeout(verifyErrorTimer);
-  verifyErrorTimer = setTimeout(() => {
-    const el = document.getElementById('verify-error');
-    if (el) el.textContent = '';
-    verifyErrorTimer = null;
-  }, 5000);
 }
 
 $('btn-resend-verification').addEventListener('click', async () => {

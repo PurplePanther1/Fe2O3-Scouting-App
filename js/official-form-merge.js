@@ -100,8 +100,8 @@ function renderOfficialMerge() {
       const row = document.createElement('div');
       row.className = 'merge-field';
       row.dataset.field = field.id;
-      row.appendChild(officialMergeText('div', 'merge-field-label', field.label));
-      row.appendChild(officialMergeText('div', 'merge-opt-value', describeFieldDefinition(field)));
+      row.appendChild(officialMergeText('div', 'merge-field-label', formFieldTitle(field)));
+      row.appendChild(buildFieldDefinitionEl(field, 'merge-opt-value'));
       section.appendChild(row);
     });
     list.appendChild(section);
@@ -133,7 +133,7 @@ function renderOfficialMerge() {
       const row = document.createElement('div');
       row.className = 'merge-field';
       row.dataset.field = d.id;
-      row.appendChild(officialMergeText('div', 'merge-field-label', d.mine.label === d.official.label ? d.mine.label : `${d.mine.label} / ${d.official.label}`));
+      row.appendChild(officialMergeText('div', 'merge-field-label', formFieldTitle(d.mine) === formFieldTitle(d.official) ? formFieldTitle(d.mine) : `${formFieldTitle(d.mine)} / ${formFieldTitle(d.official)}`));
       row.appendChild(officialMergeText('div', 'help-text merge-field-diff', `Differs in: ${d.differences.join(', ')}`));
       const opts = document.createElement('div');
       opts.className = 'merge-field-opts';
@@ -150,11 +150,16 @@ function renderOfficialMerge() {
         const text = document.createElement('span');
         text.className = 'merge-opt-text';
         text.appendChild(officialMergeText('span', 'merge-opt-who', who_label));
-        text.appendChild(officialMergeText('span', 'merge-opt-value', describeFieldDefinition(field)));
+        text.appendChild(buildFieldDefinitionEl(field, 'merge-opt-value'));
         opt.appendChild(text);
         opts.appendChild(opt);
       });
       row.appendChild(opts);
+      // Choosing the official version of a GROUP replaces its whole sub-field list: say which of yours it drops.
+      const dropped = mergeDroppedSubFields(d.mine, d.official);
+      if (dropped.length > 0) {
+        row.appendChild(officialMergeText('div', 'help-text merge-field-drop', `Choosing the official version drops the sub-field${dropped.length === 1 ? '' : 's'} ${dropped.join(', ')}. Old entries keep their values, shown as deleted fields.`));
+      }
       section.appendChild(row);
     });
     list.appendChild(section);
@@ -165,7 +170,7 @@ function renderOfficialMerge() {
     box.className = 'merge-same';
     box.dataset.section = 'kept';
     box.appendChild(officialMergeText('div', 'merge-same-title', `Only on your form: kept (${plan.kept.length})`));
-    plan.kept.forEach((field) => box.appendChild(officialMergeText('div', 'merge-same-line', field.label)));
+    plan.kept.forEach((field) => box.appendChild(officialMergeText('div', 'merge-same-line', formFieldTitle(field))));
     list.appendChild(box);
   }
   if (plan.same.length > 0) {
@@ -173,7 +178,7 @@ function renderOfficialMerge() {
     box.className = 'merge-same';
     box.dataset.section = 'same';
     box.appendChild(officialMergeText('div', 'merge-same-title', `Same on both (${plan.same.length})`));
-    plan.same.forEach((field) => box.appendChild(officialMergeText('div', 'merge-same-line', field.label)));
+    plan.same.forEach((field) => box.appendChild(officialMergeText('div', 'merge-same-line', formFieldTitle(field))));
     list.appendChild(box);
   }
 
@@ -181,14 +186,23 @@ function renderOfficialMerge() {
   if (previewWarning) list.appendChild(officialMergeText('p', 'help-text', previewWarning));
 }
 
+// The labels of the sub-fields your version of a group has that the official one does not ([] for a plain field).
+function mergeDroppedSubFields(mine, official) {
+  if (!isGroupField(mine) || !isGroupField(official)) return [];
+  const officialIds = new Set(groupSubFields(official).map((s) => s.id));
+  return groupSubFields(mine).filter((s) => !officialIds.has(s.id)).map((s) => s.label);
+}
+
 // Added fields that would push the preview past its cap are added with
 // "Show in preview" off — say so up front.
 function officialMergePreviewWarning(state) {
   const cap = typeof PREVIEW_FIELD_CAP === 'number' ? PREVIEW_FIELD_CAP : 6;
   const merged = computeMergedFields(state.current.fields, state.officialFields, {});
-  const before = state.current.fields.filter((f) => f.showInPreview !== false).length;
-  const turnedOff = merged.filter((f) => state.plan.added.some((a) => a.id === f.id) && f.showInPreview === false
-    && state.officialFields.find((o) => o.id === f.id)?.showInPreview !== false);
+  const before = previewLeafCount(state.current.fields);
+  // Leaves (a group's sub-fields count one by one) of an ADDED field that the merge switches off.
+  const officialLeafOn = new Set(formLeafFields(state.officialFields).filter((f) => f.showInPreview !== false).map((f) => f.id));
+  const addedLeafIds = new Set(formLeafFields(state.plan.added).map((f) => f.id));
+  const turnedOff = flattenFormFields(merged).filter((f) => addedLeafIds.has(f.id) && f.showInPreview === false && officialLeafOn.has(f.id));
   if (turnedOff.length === 0) return '';
   return `The preview shows at most ${cap} fields (your form already has ${before}), so ${turnedOff.map((f) => f.label).join(', ')} will be added with "Show in preview" off.`;
 }
@@ -252,11 +266,19 @@ async function confirmOfficialMerge() {
       appliedVersion: state.official.version, basisJson: state.basisJson,
       computeNext: (cur) => {
         const fields = computeMergedFields(cur.fields, state.officialFields, choices);
-        const ids = new Set(fields.map((f) => f.id));
+        // One id space: a field that is inside a group on one form and standalone on the other would
+        // end up twice. Refuse (nothing is written) and say which id.
+        const duplicate = findDuplicateFormId(fields);
+        if (duplicate) {
+          throw new OfficialFormError('duplicate', `The merged form would use the field ID "${duplicate}" twice (it is inside a group on one form and standalone, or in another group, on the other).`);
+        }
         return {
           fields,
-          // A retired field that this merge brought back is a normal field again.
-          retiredFields: (cur.retiredFields || []).filter((r) => r && !ids.has(r.id)),
+          // A retired field that this merge brought back is a normal field again; a sub-field that the
+          // chosen official version of a group no longer has is retired (its old values stay visible as
+          // deleted fields). A merge never drops a plain field, so for a form without groups this is the
+          // same list as before.
+          retiredFields: computeRetiredFields(cur.fields, cur.retiredFields, fields),
           baseVersion: state.official.version,
           handledVersion: state.official.version
         };

@@ -315,7 +315,7 @@ function findDeletedFieldKeys(fields, docs, fixedKeys) {
 
 function deletedFieldLabel(fields, key) {
   const retired = (fields.retiredFields || []).find(f => f && f.id === key);
-  return (retired && retired.label) || key;
+  return (retired && retiredFieldFullLabel(retired)) || key;
 }
 
 // ====== Turn formConfig fields + Firestore docs into a 2D array of sheet rows ======
@@ -525,7 +525,8 @@ async function loadFormConfigReadOnly(teamId, season, configType, defaultsFn) {
       .collection('formConfig').doc(`${resolvedSeason}_${configType}`).get();
     if (doc.exists) {
       const data = doc.data();
-      return withRetiredFieldDefinitions((data.fields || []).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)), data.retiredFields);
+      // The FLAT list: a group's sub-fields are ordinary columns ("<group title>: <label>"), see flattenFormFields() (dynamic-form.js).
+      return withRetiredFieldDefinitions(flattenFormFields((data.fields || []).sort((x, y) => (x.sortOrder || 0) - (y.sortOrder || 0))), data.retiredFields);
     }
 
     if (resolvedSeason === String(getCurrentFtcSeason())) {
@@ -533,7 +534,7 @@ async function loadFormConfigReadOnly(teamId, season, configType, defaultsFn) {
         .collection('formConfig').doc(configType).get();
       if (legacyDoc.exists) {
         const data = legacyDoc.data();
-        return (data.fields || []).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+        return flattenFormFields((data.fields || []).sort((x, y) => (x.sortOrder || 0) - (y.sortOrder || 0)));
       }
     }
   } catch (err) {
@@ -1063,9 +1064,10 @@ function setStatusMessage(prefix, type, message) {
   if (message) {
     statusMessageTimers[timerKey] = setTimeout(() => {
       const el = document.getElementById(`${prefix}-${type}`);
-      if (el) el.textContent = '';
+      // only the text this timer was started for (a newer message has its own timer)
+      if (el && el.textContent === message) el.textContent = '';
       delete statusMessageTimers[timerKey];
-    }, 5000);
+    }, INLINE_MESSAGE_TIMEOUT_MS);
   }
 }
 

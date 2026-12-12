@@ -3161,3 +3161,100 @@ body.builder-dragging {
   flex-wrap: wrap;
   min-width: 0;
 }
+
+/* ====== Group fields (a multi-part question): form, builder rows, popups ======
+   (js/dynamic-form.js renderDynamicForm, js/form-builder.js, js/official-forms.js) */
+
+/* In a form: the title is a heading, the sub-fields sit below it inside one bordered block. */
+.form-group {
+  margin: 0 0 16px;
+  padding: 10px 12px 2px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.form-group-title {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* A sub-field is an ordinary .pit-field; the block's own padding replaces its bottom spacing. */
+.form-group > .pit-field:last-child {
+  margin-bottom: 12px;
+}
+
+/* In the builder, the viewer, the Merge screen and both "what changed" popups: the sub-fields under a group's
+   title, indented. */
+.group-sub-list {
+  margin: 6px 0 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+  min-width: 0;
+}
+
+.group-sub-line {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 0;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.group-sub-label {
+  font-weight: 600;
+}
+
+.group-sub-meta {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+/* A one-line definition that also lists a group's sub-fields (Merge screen). */
+.merge-opt-value .group-sub-list,
+.merge-field > .merge-opt-value .group-sub-list {
+  margin-top: 4px;
+}
+
+.merge-opt-value .group-sub-line {
+  display: block;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.builder-add-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.builder-add-row .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* The group editor's sub-field list: same rows as the form's own list. */
+.group-editor-subs-label {
+  display: block;
+  margin: 4px 0 6px;
+  font-weight: 600;
+}
+
+#group-editor-subfields {
+  margin-bottom: 10px;
+}
+
+.group-editor-empty {
+  margin: 0 0 6px;
+  text-align: center;
+}
+
+/* Merge screen: the line under a group's choice that says which sub-fields the official version drops. */
+.merge-field-drop {
+  margin: 4px 0 0;
+}

@@ -67,6 +67,13 @@ function newAdminDraft({ fields, basisVersion, basisFields, fromDefault, saved }
 }
 
 // ====== Draft storage (what form-builder.js calls in admin mode) ======
+// The form the draft STARTED from (published version or the built-in default), or null when that could not be read.
+// Used by the field editor to tell a field that already exists (its id is locked) from one added in this draft.
+function getAdminDraftBasisFields(season, formType) {
+  const draft = adminDrafts.get(adminFormId(season, formType));
+  return draft && draft.basisFields ? draft.basisFields : null;
+}
+
 function getAdminDraftFields(season, formType) {
   const draft = adminDrafts.get(adminFormId(season, formType));
   return draft ? draft.fields : null;
@@ -425,11 +432,17 @@ function toggleAdminHistory() {
 // ====== Publish ======
 function adminValidateDraft(fields) {
   if (!fields || fields.length === 0) return 'Add at least one field before publishing.';
-  const seen = new Set();
+  // A group is ONE entry in the list (its sub-fields sit inside it), so the 100-entry cap counts it once.
   for (const field of fields) {
-    if (seen.has(field.id)) return `Two fields share the ID "${field.id}". Field IDs must be unique.`;
-    seen.add(field.id);
+    if (!isGroupField(field)) continue;
+    const title = String(field.title || '').trim() || field.id;
+    if (!String(field.title || '').trim()) return `The group "${field.id}" needs a title.`;
+    if (groupSubFields(field).length < 2) return `The group "${title}" needs at least 2 sub-fields.`;
+    if (groupSubFields(field).some(isGroupField)) return `The group "${title}" contains another group. Groups cannot be nested.`;
   }
+  // One id space: group ids and sub-field ids count with the rest.
+  const duplicate = findDuplicateFormId(fields);
+  if (duplicate) return `Two fields share the ID "${duplicate}". Field IDs must be unique.`;
   if (fields.length > 100) return 'An official form can have at most 100 fields.';
   return null;
 }
@@ -587,7 +600,9 @@ function buildAdminChangeRow(field, status, text) {
   const note = document.createElement('span');
   note.className = 'admin-change-status';
   note.textContent = text;
-  item.querySelector('.builder-field-summary').appendChild(note);
+  // right under the title / meta, above a group's sub-fields
+  const summary = item.querySelector('.builder-field-summary');
+  summary.insertBefore(note, summary.querySelector('.group-sub-list'));
   return item;
 }
 

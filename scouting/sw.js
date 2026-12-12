@@ -15,7 +15,7 @@
 // tester's browser was simply never running the new code. Bumping the
 // version here changes this file's bytes, which is what makes a browser's
 // normal update check (on next navigation) notice a new worker at all.
-const CACHE_VERSION = 'v14';
+const CACHE_VERSION = 'v18';
 const CACHE_NAME = `fe2o3-shell-${CACHE_VERSION}`;
 
 const SHELL_ASSETS = [
@@ -24,7 +24,10 @@ const SHELL_ASSETS = [
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/apple-touch-icon.png',
+  '/icons/favicon.ico',
   '/js/firebase-config.js',
+  '/js/inline-messages.js',
   '/js/auth.js',
   '/js/activity-log.js',
   '/js/team.js',

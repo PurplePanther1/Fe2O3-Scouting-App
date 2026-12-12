@@ -158,6 +158,75 @@ const matchFormConfigCache = new Map();
 // form (stamped with its version) instead of the built-in default. An
 // existing config is never touched here, however old the official form is.
 // Returns { fields, season, baseVersion, handledVersion, retiredFields }.
+// ====== Group fields (a multi-part question). A form's stored `fields` list may hold
+// { id, type: 'group', title, fields: [sub-field, ...] } entries (2+ sub-fields, each any
+// normal type EXCEPT group, so no nesting). The group itself stores NO value: every
+// sub-field's value lives on the entry under the sub-field's OWN id, flat, like any other
+// field. Two views of a field list:
+//   - the STORED / nested list (config.fields): the builder, official forms (compare,
+//     merge, publish, snapshots) work on it, a group counts as ONE entry;
+//   - the FLAT list (flattenFormFields): what everything that renders, validates, previews
+//     or exports an ENTRY reads. Each sub-field becomes a normal field carrying
+//     groupId / groupTitle / subLabel, and its `label` is "<group title>: <sub label>", so
+//     every place that shows a field's label (preview lines, export headers, Pit vs
+//     Match, the scrimmage compare screen) names it that way without knowing about groups.
+// Only the form itself (renderDynamicForm) groups consecutive sub-fields under a heading. ======
+const GROUP_FIELD_TYPE = 'group';
+
+function isGroupField(field) {
+  return !!field && field.type === GROUP_FIELD_TYPE;
+}
+
+// The sub-fields of a group (always an array).
+function groupSubFields(group) {
+  return isGroupField(group) && Array.isArray(group.fields) ? group.fields : [];
+}
+
+// Raw definitions in order with every group replaced by its sub-fields (ids, counting
+// the preview cap, retiring). No annotation.
+function formLeafFields(fields) {
+  const out = [];
+  (fields || []).forEach((field) => {
+    if (isGroupField(field)) groupSubFields(field).forEach((sub) => out.push(sub));
+    else out.push(field);
+  });
+  return out;
+}
+
+// The text a sub-field is shown / exported under.
+function groupSubFieldLabel(groupTitle, subLabel) {
+  return `${groupTitle}: ${subLabel}`;
+}
+
+function flattenFormFields(fields) {
+  const out = [];
+  (fields || []).forEach((field) => {
+    if (!isGroupField(field)) { out.push(field); return; }
+    groupSubFields(field).forEach((sub) => {
+      out.push({ ...sub, groupId: field.id, groupTitle: field.title, subLabel: sub.label, label: groupSubFieldLabel(field.title, sub.label) });
+    });
+  });
+  return out;
+}
+
+// What a retired sub-field's definition looks like in retiredFields: the sub-field plus the
+// title of the group it was in (so "(deleted)" labels and the deleted-field note can still
+// say "<group title>: <label>"). A plain field is kept as it is.
+function retiredLeafDefinitions(fields) {
+  const out = [];
+  (fields || []).forEach((field) => {
+    if (isGroupField(field)) groupSubFields(field).forEach((sub) => out.push({ ...sub, groupTitle: field.title }));
+    else out.push({ ...field });
+  });
+  return out;
+}
+
+// A retired definition's full label: "<group title>: <label>" when it was a sub-field.
+function retiredFieldFullLabel(retired) {
+  if (!retired) return '';
+  return retired.groupTitle ? groupSubFieldLabel(retired.groupTitle, retired.label) : retired.label;
+}
+
 function formConfigFromDocData(data, season) {
   return {
     fields: (data.fields || []).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
@@ -319,13 +388,15 @@ function isFormFieldElementBlank(field, el) {
 }
 
 function withRetiredFieldsHavingValues(config, existingData) {
-  const fields = config.fields;
+  // The FLAT list (a group's sub-fields are ordinary fields here, see flattenFormFields()).
+  const fields = flattenFormFields(config.fields);
   if (!existingData) return fields;
   const activeIds = new Set(fields.map(f => f.id));
   const extra = (config.retiredFields || [])
     .filter(f => f && f.id && !activeIds.has(f.id) && !isBlankFieldValue(existingData[f.id]))
-    // A retired counter is shown as a plain number box (blank when null).
-    .map(f => ({ ...f, required: false, retired: true, ...(f.type === 'counter' ? { type: 'number' } : {}) }));
+    // A retired counter is shown as a plain number box (blank when null). A retired SUB-field
+    // is a single field again, labelled "<group title>: <label>".
+    .map(f => ({ ...f, label: retiredFieldFullLabel(f), required: false, retired: true, ...(f.type === 'counter' ? { type: 'number' } : {}) }));
   return extra.length > 0 ? [...fields, ...extra] : fields;
 }
 
@@ -343,7 +414,7 @@ async function loadMatchFormConfigForEntry(teamId, season, existingData) {
 // season. season defaults to the app's currently-selected season. ======
 async function loadFormConfig(teamId, season) {
   const { fields } = await loadSeasonScopedFormConfig(teamId, season, 'pitScouting', getDefaultPitFields, formConfigCache);
-  return fields;
+  return flattenFormFields(fields);
 }
 
 // ====== Invalidate the pit form config cache — call after saving edits.
@@ -377,7 +448,7 @@ function invalidateMatchFormConfigCache(teamId, season) {
 // season. season defaults to the app's currently-selected season. ======
 async function loadMatchFormConfig(teamId, season) {
   const { fields } = await loadSeasonScopedFormConfig(teamId, season, 'matchScouting', getDefaultMatchFields, matchFormConfigCache);
-  return fields;
+  return flattenFormFields(fields);
 }
 
 // ====== Render a dynamic form into a container element ======
@@ -388,6 +459,11 @@ function renderDynamicForm(container, fields, existingData) {
   const fieldElements = {}; // id -> DOM element (input, select, textarea)
   const labelElements = {}; // id -> label DOM element
   const fieldDivs = {}; // id -> wrapping div, used by setFieldPresenceIndicator()
+
+  // A run of consecutive sub-fields of one group (see flattenFormFields()) is drawn inside one
+  // bordered block under the group's title; each sub-field is still its own .pit-field.
+  let groupEl = null;
+  let groupId = null;
 
   fields.forEach(field => {
     const fieldDiv = document.createElement('div');
@@ -400,10 +476,10 @@ function renderDynamicForm(container, fields, existingData) {
     // definition says.
     const showAsRequired = !!field.required && !field.retired;
 
-    // Label
+    // Label (a sub-field shows just its own label: the group's title is the heading above it)
     const label = document.createElement('label');
     label.setAttribute('for', 'dyn-' + field.id);
-    label.textContent = field.label + (showAsRequired ? ' *' : '');
+    label.textContent = (field.groupId ? field.subLabel : field.label) + (showAsRequired ? ' *' : '');
     labelElements[field.id] = label;
 
     const savedValue = existingData ? existingData[field.id] : undefined;
@@ -441,7 +517,29 @@ function renderDynamicForm(container, fields, existingData) {
       fieldDiv.appendChild(note);
     }
     fieldDiv.appendChild(input);
-    container.appendChild(fieldDiv);
+
+    let parent = container;
+    if (field.groupId) {
+      if (!groupEl || groupId !== field.groupId) {
+        groupEl = document.createElement('div');
+        groupEl.className = 'form-group';
+        groupEl.dataset.groupId = field.groupId;
+        groupEl.setAttribute('role', 'group');
+        const heading = document.createElement('h4');
+        heading.className = 'form-group-title';
+        heading.id = 'dyn-group-' + field.groupId;
+        heading.textContent = field.groupTitle;
+        groupEl.setAttribute('aria-labelledby', heading.id);
+        groupEl.appendChild(heading);
+        container.appendChild(groupEl);
+        groupId = field.groupId;
+      }
+      parent = groupEl;
+    } else {
+      groupEl = null;
+      groupId = null;
+    }
+    parent.appendChild(fieldDiv);
   });
 
   return {
@@ -602,7 +700,7 @@ function renderNumber(field, savedValue) {
   const input = document.createElement('input');
   input.type = 'number';
   input.id = 'dyn-' + field.id;
-  input.placeholder = field.label;
+  input.placeholder = field.groupId ? field.subLabel : field.label;
   input.min = '0';
   if (field.required) input.required = true;
   if (savedValue != null) input.value = savedValue;
@@ -730,7 +828,7 @@ function renderText(field, savedValue) {
   const input = document.createElement('input');
   input.type = 'text';
   input.id = 'dyn-' + field.id;
-  input.placeholder = field.label;
+  input.placeholder = field.groupId ? field.subLabel : field.label;
   if (field.required) input.required = true;
   if (savedValue) input.value = savedValue;
   return input;
@@ -919,27 +1017,98 @@ function renderCounter(field, savedValue) {
 }
 
 // ====== Counter tap sound (Web Audio API — no external asset needed) ======
+// The tone is synthesized (a short sine blip: high for +, low for -), so there is nothing to download or decode. What
+// made the FIRST press silent or late was the audio engine itself: it was created and resumed inside that very press
+// (building an AudioContext takes 100+ ms the first time, and a browser that starts it suspended - iOS Safari always -
+// only plays once resume() has finished), so the first tone was scheduled on a stopped clock.
+// Now the context is created and unlocked on the first real gesture ANYWHERE in the app (a tap on a team row, opening a
+// form, a key press ...), long before the first +/-, by resuming it and playing a one-sample SILENT buffer (the iOS
+// unlock trick - no sound is made). iOS only honours a resume inside a click / touchend, so the unlock keeps listening
+// until the context really is running (a touchstart or a modifier key does not count), and listens again whenever the
+// context stops (the tab was hidden, the phone locked, a call interrupted it - iOS calls that state "interrupted").
+// Nothing here ever plays on its own: the only audible thing is playCounterTone(), called by a +/- press.
 let counterAudioCtx = null;
+const COUNTER_AUDIO_UNLOCK_EVENTS = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown'];
+let counterAudioUnlockArmed = false;
+
+function counterAudioContext() {
+  if (!counterAudioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    counterAudioCtx = new AudioCtx();
+    // The context stops by itself (hidden tab, locked phone, an interruption): the next gesture must unlock it again.
+    counterAudioCtx.addEventListener('statechange', () => { if (counterAudioCtx.state !== 'running') armCounterAudioUnlock(); });
+  }
+  return counterAudioCtx;
+}
+
+// Resumes the context and plays one silent sample inside the gesture. Resolves true once the context is running.
+async function unlockCounterAudio() {
+  try {
+    const audio = counterAudioContext();
+    if (!audio) return true; // nothing to unlock (no Web Audio): stop listening
+    const resumed = audio.state === 'running' ? Promise.resolve() : audio.resume();
+    const silence = audio.createBufferSource();
+    silence.buffer = audio.createBuffer(1, 1, 22050); // one sample of silence
+    silence.connect(audio.destination);
+    silence.start(0);
+    await resumed;
+    return audio.state === 'running';
+  } catch (err) {
+    console.warn('Counter sound unlock failed:', err);
+    return false;
+  }
+}
+
+function onCounterAudioGesture() {
+  unlockCounterAudio().then((running) => { if (running) disarmCounterAudioUnlock(); });
+}
+
+function armCounterAudioUnlock() {
+  if (counterAudioUnlockArmed) return;
+  counterAudioUnlockArmed = true;
+  COUNTER_AUDIO_UNLOCK_EVENTS.forEach((name) => document.addEventListener(name, onCounterAudioGesture, { capture: true, passive: true }));
+}
+
+function disarmCounterAudioUnlock() {
+  if (!counterAudioUnlockArmed) return;
+  counterAudioUnlockArmed = false;
+  COUNTER_AUDIO_UNLOCK_EVENTS.forEach((name) => document.removeEventListener(name, onCounterAudioGesture, { capture: true }));
+}
+
+armCounterAudioUnlock();
+// Coming back to the app (unlocking the phone, switching tabs) may have stopped the context again.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && counterAudioCtx && counterAudioCtx.state !== 'running') armCounterAudioUnlock();
+});
+
+const COUNTER_TONE_MAX_WAIT_MS = 500;
 function playCounterTone(direction) {
   try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!counterAudioCtx) {
-      counterAudioCtx = new AudioCtx();
+    const audio = counterAudioContext();
+    if (!audio) return;
+    const pressedAt = performance.now();
+    const play = () => {
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = direction === 'up' ? 880 : 440;
+      gain.gain.setValueAtTime(0.15, audio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.12);
+      osc.connect(gain);
+      gain.connect(audio.destination);
+      osc.start();
+      osc.stop(audio.currentTime + 0.12);
+    };
+    if (audio.state === 'running') {
+      play();
+      return;
     }
-    if (counterAudioCtx.state === 'suspended') {
-      counterAudioCtx.resume();
-    }
-    const osc = counterAudioCtx.createOscillator();
-    const gain = counterAudioCtx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = direction === 'up' ? 880 : 440;
-    gain.gain.setValueAtTime(0.15, counterAudioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, counterAudioCtx.currentTime + 0.12);
-    osc.connect(gain);
-    gain.connect(counterAudioCtx.destination);
-    osc.start();
-    osc.stop(counterAudioCtx.currentTime + 0.12);
+    // Not unlocked yet (this press IS the first gesture, or the browser stopped the context): this press resumes it and
+    // the tone follows as soon as it runs - unless that takes so long that a tone would no longer belong to the press.
+    audio.resume().then(() => {
+      if (audio.state === 'running' && performance.now() - pressedAt <= COUNTER_TONE_MAX_WAIT_MS) play();
+    }).catch(() => { /* still locked: stay silent */ });
   } catch (err) {
     console.warn('Counter sound playback failed:', err);
   }
@@ -948,7 +1117,7 @@ function playCounterTone(direction) {
 function renderTextarea(field, savedValue) {
   const textarea = document.createElement('textarea');
   textarea.id = 'dyn-' + field.id;
-  textarea.placeholder = field.label || 'Enter notes...';
+  textarea.placeholder = (field.groupId ? field.subLabel : field.label) || 'Enter notes...';
   textarea.rows = 3;
   if (savedValue) textarea.value = savedValue;
   return textarea;
